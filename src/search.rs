@@ -262,9 +262,14 @@ pub fn status(archive: &Archive, reader: &IndexReader) -> Result<crate::api::Sta
         .config
         .dbs
         .iter()
-        .map(|db| crate::api::SourceStatus {
-            db: db.to_string_lossy().into_owned(),
-            watermark_ms: wm.get(&db.to_string_lossy().into_owned()).copied().unwrap_or(0),
+        .map(|db| {
+            let key = db.to_string_lossy().into_owned();
+            let w = wm.get(&key).cloned().unwrap_or_default();
+            crate::api::SourceStatus {
+                db: key,
+                watermark_ms: w.time,
+                watermark_rowid: w.rowid,
+            }
         })
         .collect();
     Ok(crate::api::Status {

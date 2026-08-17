@@ -141,28 +141,33 @@ impl Archive {
         Ok(self.index.writer_with_num_threads(2, 256 << 20)?)
     }
 
-    /// Full rebuild from every configured source DB.
+    /// Full rebuild from every configured source DB. Explicit and rare:
+    /// wipes existing documents, indexes everything, then commits once so
+    /// readers atomically see the old index or the new one.
     pub fn reindex(&self) -> Result<usize> {
         let mut writer = self.writer()?;
+        writer.delete_all_documents()?;
+        let mut wm = self.read_watermark()?;
         let mut n = 0usize;
         for db in &self.config.dbs {
-            n += self.index_db(&mut writer, db)?;
+            if !db.exists() {
+                continue;
+            }
+            let conn = open_db(db)?;
+            let mut rows = part_rows(&conn, &Wm::default())?;
+            let mut new = Wm::default();
+            for part in rows.drain(..) {
+                new.rowid = new.rowid.max(part.rowid);
+                new.time = new.time.max(part.time_updated);
+                if let Some(doc) = self.part_to_doc(&part) {
+                    writer.add_document(doc)?;
+                    n += 1;
+                }
+            }
+            wm.insert(db_path_key(db), new);
         }
         writer.commit()?;
-        self.set_watermark_done()?;
-        Ok(n)
-    }
-
-    fn index_db(&self, writer: &mut tantivy::IndexWriter, db: &Path) -> Result<usize> {
-        let conn = open_db(db)?;
-        let mut rows = part_rows(&conn, 0)?;
-        let mut n = 0;
-        for part in rows.drain(..) {
-            if let Some(doc) = self.part_to_doc(&part) {
-                writer.add_document(doc)?;
-                n += 1;
-            }
-        }
+        self.write_watermark(&wm)?;
         Ok(n)
     }
 
@@ -188,8 +193,9 @@ impl Archive {
         Some(doc)
     }
 
-    /// One incremental pass: index parts newer than each DB's watermark, then
-    /// advance the watermark. Safe to run repeatedly; upserts are idempotent.
+    /// One incremental pass: index parts beyond each DB's watermark, then
+    /// advance the watermark. Watermark advance comes only from rows this
+    /// pass actually indexed, so it can never exceed coverage.
     pub fn sync(&self) -> Result<SyncReport> {
         let mut writer = self.writer()?;
         let mut report = SyncReport::default();
@@ -198,14 +204,13 @@ impl Archive {
             if !db.exists() {
                 continue;
             }
-            let since = wm.get(&db_path_key(db)).copied().unwrap_or(0);
+            let since = wm.get(&db_path_key(db)).cloned().unwrap_or_default();
             let conn = open_db(db)?;
-            let mut rows = part_rows(&conn, since)?;
-            let mut max_ts = since;
+            let mut rows = part_rows(&conn, &since)?;
+            let mut new = since;
             for part in rows.drain(..) {
-                if part.time_updated > max_ts {
-                    max_ts = part.time_updated;
-                }
+                new.rowid = new.rowid.max(part.rowid);
+                new.time = new.time.max(part.time_updated);
                 match self.part_to_doc(&part) {
                     Some(doc) => {
                         // Rewrites of a part re-add a fresh doc under the same id.
@@ -219,8 +224,8 @@ impl Archive {
                     None => report.skipped += 1,
                 }
             }
-            report.new_watermark.insert(db_path_key(db), max_ts);
-            wm.insert(db_path_key(db), max_ts);
+            report.new_watermark.insert(db_path_key(db), new);
+            wm.insert(db_path_key(db), new);
         }
         writer.commit()?;
         self.write_watermark(&wm)?;
@@ -228,11 +233,32 @@ impl Archive {
         Ok(report)
     }
 
+    /// Rows still beyond the committed watermarks. O(drift), used by the
+    /// background loop as the tripwire for persistent catch-up failure.
+    pub fn remaining(&self) -> Result<i64> {
+        let wm = self.read_watermark()?;
+        let mut total = 0i64;
+        for db in &self.config.dbs {
+            if !db.exists() {
+                continue;
+            }
+            let since = wm.get(&db_path_key(db)).cloned().unwrap_or_default();
+            let conn = open_db(db)?;
+            let n: i64 = conn.query_row(
+                "SELECT count(*) FROM part WHERE rowid > ?1 OR time_updated > ?2",
+                rusqlite::params![since.rowid, since.time],
+                |r| r.get(0),
+            )?;
+            total += n;
+        }
+        Ok(total)
+    }
+
     fn watermark_path(&self) -> PathBuf {
         self.config.index_dir.join("watermark.json")
     }
 
-    pub fn read_watermark(&self) -> Result<HashMap<String, i64>> {
+    pub fn read_watermark(&self) -> Result<HashMap<String, Wm>> {
         let path = self.watermark_path();
         if !path.exists() {
             return Ok(HashMap::new());
@@ -241,31 +267,22 @@ impl Archive {
         Ok(serde_json::from_str(&raw)?)
     }
 
-    fn write_watermark(&self, wm: &HashMap<String, i64>) -> Result<()> {
+    fn write_watermark(&self, wm: &HashMap<String, Wm>) -> Result<()> {
         let tmp = self.watermark_path().with_extension("json.tmp");
         let raw = serde_json::to_string_pretty(wm)?;
         fs::write(&tmp, raw)?;
         fs::rename(&tmp, self.watermark_path())?;
         Ok(())
     }
+}
 
-    /// After a full reindex every source is fully indexed; the watermark is
-    /// advanced to the highest part timestamp seen anywhere.
-    fn set_watermark_done(&self) -> Result<()> {
-        let mut wm = HashMap::new();
-        for db in &self.config.dbs {
-            if !db.exists() {
-                continue;
-            }
-            let conn = open_db(db)?;
-            let max: Option<i64> = conn
-                .query_row("SELECT max(time_updated) FROM part", [], |r| r.get(0))?;
-            if let Some(m) = max {
-                wm.insert(db_path_key(db), m);
-            }
-        }
-        self.write_watermark(&wm)
-    }
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
+pub struct Wm {
+    /// New parts are tracked by insertion rowid: a strict sequence immune to
+    /// clock skew, same-millisecond stamps, and out-of-order commits.
+    pub rowid: i64,
+    /// Modified parts are tracked by update stamp; rewrites re-stamp to now.
+    pub time: i64,
 }
 
 #[derive(Debug, Default, serde::Serialize)]
@@ -273,10 +290,11 @@ pub struct SyncReport {
     pub added: usize,
     pub skipped: usize,
     pub committed: bool,
-    pub new_watermark: HashMap<String, i64>,
+    pub new_watermark: HashMap<String, Wm>,
 }
 
 pub struct RawPart {
+    pub rowid: i64,
     pub part_id: String,
     pub session_id: String,
     pub time_created: i64,
@@ -305,7 +323,7 @@ fn db_path_key(path: &Path) -> String {
 }
 
 const PART_SQL: &str = "
-SELECT p.id, p.session_id, p.time_created, p.time_updated, p.data,
+SELECT p.rowid, p.id, p.session_id, p.time_created, p.time_updated, p.data,
        COALESCE(s.title, ''),
        COALESCE(s.directory, ''),
        COALESCE(s.project_id, ''),
@@ -313,15 +331,17 @@ SELECT p.id, p.session_id, p.time_created, p.time_updated, p.data,
 FROM part p
 LEFT JOIN message m ON m.id = p.message_id
 LEFT JOIN session s ON s.id = p.session_id
-WHERE p.time_updated > ?1
-ORDER BY p.time_updated
+WHERE p.rowid > ?1 OR p.time_updated > ?2
+ORDER BY p.rowid
 ";
 
-/// Read parts newer than `since_ms`, joined with message/session context.
-fn part_rows(conn: &Connection, since_ms: i64) -> Result<Vec<RawPart>> {
+/// Read parts beyond the watermark, joined with message/session context.
+/// New parts surface through `rowid`, rewritten parts through `time_updated`.
+/// Overlap between the two cursors is harmless: upserts are idempotent by id.
+fn part_rows(conn: &Connection, since: &Wm) -> Result<Vec<RawPart>> {
     let mut stmt = conn.prepare(PART_SQL)?;
-    let rows = stmt.query_map([since_ms], |row| {
-        let msg: String = row.get(8)?;
+    let rows = stmt.query_map(rusqlite::params![since.rowid, since.time], |row| {
+        let msg: String = row.get(9)?;
         let msg = serde_json::from_str::<Json>(&msg).unwrap_or(Json::Null);
         let role = msg
             .get("role")
@@ -339,7 +359,7 @@ fn part_rows(conn: &Connection, since_ms: i64) -> Result<Vec<RawPart>> {
             .and_then(Json::as_str)
             .unwrap_or_else(|| msg.get("modelID").and_then(Json::as_str).unwrap_or(""))
             .to_string();
-        let data_raw: String = row.get(4)?;
+        let data_raw: String = row.get(5)?;
         let data = serde_json::from_str::<Json>(&data_raw).unwrap_or(Json::Null);
         let part_type = data
             .get("type")
@@ -347,15 +367,16 @@ fn part_rows(conn: &Connection, since_ms: i64) -> Result<Vec<RawPart>> {
             .unwrap_or("unknown")
             .to_string();
         Ok(RawPart {
-            part_id: row.get(0)?,
-            session_id: row.get(1)?,
-            time_created: row.get(2)?,
-            time_updated: row.get(3)?,
+            rowid: row.get(0)?,
+            part_id: row.get(1)?,
+            session_id: row.get(2)?,
+            time_created: row.get(3)?,
+            time_updated: row.get(4)?,
             data,
             part_type,
-            title: row.get(5)?,
-            directory: row.get(6)?,
-            project: row.get(7)?,
+            title: row.get(6)?,
+            directory: row.get(7)?,
+            project: row.get(8)?,
             role,
             agent,
             model,

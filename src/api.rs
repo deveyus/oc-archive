@@ -76,6 +76,7 @@ pub struct SessionList {
 pub struct SourceStatus {
     pub db: String,
     pub watermark_ms: i64,
+    pub watermark_rowid: i64,
 }
 
 #[derive(Debug, Serialize, Deserialize, Object, schemars::JsonSchema)]
