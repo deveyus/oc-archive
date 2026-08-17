@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>opencode-archive</title>
+<style>
+  :root {
+    --bg: #101418; --panel: #171c22; --panel-2: #1d242c; --line: #2a333d;
+    --fg: #d8dee6; --dim: #7b8794; --accent: #6ab0f3; --accent-2: #8fd hk;
+    --green: #7bd88f; --amber: #e6b268; --red: #e06c6c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font: 14px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  header {
+    position: sticky; top: 0; z-index: 10; display: flex; align-items: center;
+    gap: 16px; padding: 10px 18px; background: var(--panel); border-bottom: 1px solid var(--line);
+  }
+  header h1 { font-size: 15px; margin: 0; letter-spacing: .3px; }
+  header .status { color: var(--dim); font-size: 12px; display: flex; gap: 14px; flex-wrap: wrap; }
+  #sync-btn { margin-left: auto; background: var(--panel-2); color: var(--fg);
+    border: 1px solid var(--line); border-radius: 6px; padding: 4px 12px; cursor: pointer; }
+  #sync-btn:hover { border-color: var(--accent); }
+  nav { display: flex; border-bottom: 1px solid var(--line); }
+  nav button { flex: 1; padding: 9px; background: none; border: none; color: var(--dim);
+    cursor: pointer; font-size: 13px; }
+  nav button.active { color: var(--fg); border-bottom: 2px solid var(--accent); }
+  main { max-width: 980px; margin: 18px auto; padding: 0 18px; }
+  .filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+  input, select {
+    background: var(--panel-2); color: var(--fg); border: 1px solid var(--line);
+    border-radius: 6px; padding: 6px 9px; font-size: 13px;
+  }
+  input:focus, select:focus { outline: none; border-color: var(--accent); }
+  #q { flex: 1 1 260px; min-width: 220px; font-size: 14px; padding: 8px 11px; }
+  button.run { background: var(--accent); border: none; color: #0b141d; font-weight: 600;
+    border-radius: 6px; padding: 8px 16px; cursor: pointer; }
+  .meta { color: var(--dim); font-size: 12px; margin-bottom: 12px; }
+  .hit { background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+    padding: 12px 14px; margin-bottom: 10px; }
+  .hit .head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 4px; }
+  .hit .title { font-weight: 600; }
+  .hit .sub { color: var(--dim); font-size: 12px; display: flex; gap: 10px; flex-wrap: wrap; }
+  .badge { font-size: 10.5px; border-radius: 4px; padding: 1px 7px; letter-spacing: .4px;
+    text-transform: uppercase; background: var(--panel-2); color: var(--dim); border: 1px solid var(--line); }
+  .badge.tool { color: var(--amber); }
+  .badge.reasoning { color: var(--accent); }
+  .badge.user { color: var(--green); }
+  .badge.assistant { color: var(--fg); }
+  .badge.compaction { color: var(--red); }
+  .snippet { margin: 7px 0; white-space: pre-wrap; word-break: break-word; }
+  .snippet b { color: var(--accent); background: rgba(106,176,243,.14); border-radius: 3px; }
+  details { margin-top: 6px; }
+  details summary { color: var(--dim); cursor: pointer; font-size: 12px; user-select: none; }
+  pre.raw { max-height: 320px; overflow: auto; background: var(--bg); border: 1px solid var(--line);
+    border-radius: 6px; padding: 10px; white-space: pre-wrap; word-break: break-word; font-size: 12.5px; }
+  .session { background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+    padding: 10px 14px; margin-bottom: 8px; cursor: pointer; display: flex; gap: 12px; align-items: baseline; }
+  .session:hover { border-color: var(--accent); }
+  .session .t { font-weight: 600; flex: 1; }
+  .session .m { color: var(--dim); font-size: 12px; }
+  .back { background: none; border: none; color: var(--accent); cursor: pointer; font-size: 13px; padding: 0; }
+  .back:hover { text-decoration: underline; }
+  .empty { color: var(--dim); text-align: center; padding: 40px 0; }
+  .part { background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+    padding: 10px 14px; margin-bottom: 8px; }
+  .part .head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .pager { display: flex; gap: 8px; justify-content: center; margin: 16px 0; }
+  .pager button { background: var(--panel-2); color: var(--fg); border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px 14px; cursor: pointer; }
+</style>
+</head>
+<body>
+<header>
+  <h1>opencode-archive</h1>
+  <div class="status" id="status">loading…</div>
+  <button id="sync-btn" title="Run one incremental sync">sync now</button>
+</header>
+<nav>
+  <button id="tab-search" class="active">Search</button>
+  <button id="tab-sessions">Sessions</button>
+</nav>
+<main>
+  <section id="search-view">
+    <form id="filters" class="filters" autocomplete="off">
+      <input id="q" name="q" placeholder="BM25 query — try <code>vikunja token relationship:"…</code>">
+      <select id="part_type"><option value="">any part</option>
+        <option>text</option><option>reasoning</option><option>tool</option>
+        <option>patch</option><option>compaction</option></select>
+      <select id="role"><option value="">any role</option><option>user</option><option>assistant</option></select>
+      <input id="tool_name" placeholder="tool (bash, websearch…)">
+      <input id="directory" placeholder="directory">
+      <input id="session_id" placeholder="session id">
+      <input id="date_from" type="date" title="from date">
+      <input id="date_to" type="date" title="to date">
+      <select id="limit"><option>20</option><option>50</option><option>100</option></select>
+      <button class="run" type="submit">Search</button>
+    </form>
+    <div class="meta" id="meta"></div>
+    <div id="results"></div>
+    <div class="pager" id="pager"></div>
+  </section>
+
+  <section id="sessions-view" hidden>
+    <div class="meta"><button class="back" id="sess-back" hidden>← search</button></div>
+    <div class="meta" id="sess-meta"></div>
+    <div id="sessions"></div>
+  </section>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const el = (tag, cls, text) => { const e = document.createElement(tag);
+  if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const esc = s => s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+const limit = () => parseInt($('#limit').value, 10) || 20;
+let page = 0;
+
+async function get(path) {
+  const r = await fetch(path);
+  if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
+  return r.json();
+}
+
+async function refreshStatus() {
+  try {
+    const s = await get('/api/status');
+    const src = s.sources.map(x => `${x.db.split('/').pop()}:${new Date(x.watermark_ms).toISOString().slice(0,16)}`).join(' · ');
+    $('#status').textContent = `${s.docs.toLocaleString()} docs · ${(s.index_bytes/1048576).toFixed(1)} MiB · ${src}`;
+  } catch (e) { $('#status').textContent = 'status unavailable'; }
+}
+
+function ts(ms) { return ms ? new Date(ms).toISOString().slice(0, 16).replace('T', ' ') : ''; }
+
+function renderHit(h) {
+  const box = el('div', 'hit');
+  const head = el('div', 'head');
+  head.appendChild(el('span', 'title', h.session_title || h.session_id));
+  head.appendChild(el('span', 'badge ' + h.part_type, h.part_type));
+  if (h.tool_name) head.appendChild(el('span', 'badge tool', h.tool_name));
+  head.appendChild(el('span', 'badge ' + h.role, h.role));
+  if (h.agent) head.appendChild(el('span', 'badge', h.agent));
+  box.appendChild(head);
+  const sub = el('div', 'sub');
+  sub.appendChild(el('span', '', ts(h.time_created_ms)));
+  sub.appendChild(el('span', '', h.directory));
+  sub.appendChild(el('span', '', h.session_id));
+  sub.appendChild(el('span', '', `score ${h.score.toFixed(2)}`));
+  box.appendChild(sub);
+  const snip = el('div', 'snippet');
+  snip.innerHTML = h.snippet;                 // server-generated with <b> highlights
+  box.appendChild(snip);
+  const det = el('details');
+  det.appendChild(el('summary', '', 'expand'));
+  det.appendChild(el('pre', 'raw', h.text));
+  box.appendChild(det);
+  return box;
+}
+
+function dayMs(d) { return d ? new Date(d + 'T00:00:00Z').getTime() : null; }
+
+async function doSearch(offset) {
+  const params = new URLSearchParams();
+  const q = $('#q').value.trim();
+  if (q) params.set('q', q);
+  for (const [k, f] of [['part_type','#part_type'],['role','#role'],['tool_name','#tool_name'],
+                        ['directory','#directory'],['session_id','#session_id']]) {
+    const v = $(f).value.trim(); if (v) params.set(k, v);
+  }
+  const from = dayMs($('#date_from').value), to = dayMs($('#date_to').value);
+  if (from) params.set('date_from', from);
+  if (to) params.set('date_to', to + 86399999);
+  params.set('limit', limit()); params.set('offset', offset);
+  const res = await get('/api/search?' + params);
+  $('#meta').textContent = `${res.total.toLocaleString()} results · ${res.took_ms} ms`;
+  const box = $('#results'); box.textContent = '';
+  if (!res.hits.length) { box.appendChild(el('div', 'empty', 'no hits — try a different phrasing')); $('#pager').textContent=''; return; }
+  res.hits.forEach(renderHit);
+  const totalPages = Math.ceil(res.total / limit());
+  const p = $('#pager'); p.textContent = '';
+  const back = el('button', '', '‹ prev'); back.disabled = offset === 0;
+  back.onclick = () => doSearch(offset - limit());
+  const fwd = el('button', '', 'next ›'); fwd.disabled = offset + limit() >= res.total;
+  fwd.onclick = () => doSearch(offset + limit());
+  p.append(back, el('span', '', `page ${offset/limit()+1} / ${totalPages}`), fwd);
+}
+
+function renderSessionItem(s) {
+  const box = el('div', 'session');
+  box.appendChild(el('span', 't', s.title || s.session_id));
+  box.appendChild(el('span', 'm', `${s.docs} parts${s.compactions ? ' · ♲' + s.compactions : ''}`));
+  box.appendChild(el('span', 'm', ts(s.last_ms)));
+  box.appendChild(el('span', 'm', s.directory));
+  box.onclick = () => showSession(s.session_id);
+  return box;
+}
+
+async function listSessions() {
+  const res = await get('/api/sessions?limit=200');
+  $('#sess-meta').textContent = `${res.total.toLocaleString()} sessions`;
+  $('#sessions').textContent = '';
+  res.sessions.forEach(renderSessionItem);
+}
+
+async function showSession(id) {
+  $('#sessions-view').hidden = false;
+  $('#search-view').hidden = true;
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.id === 'tab-sessions'));
+  $('#sessions').textContent = '';
+  $('#sess-meta').textContent = id;
+  const d = await get('/api/session/' + encodeURIComponent(id) + '?limit=2000');
+  $('#sess-meta').textContent = `session ${d.session_id} · ${d.docs} parts${d.compactions ? ' · ' + d.compactions + ' compactions' : ''}`;
+  d.parts.forEach(p => {
+    const box = el('div', 'part');
+    const head = el('div', 'head');
+    head.appendChild(el('span', 'badge ' + p.part_type, p.part_type));
+    if (p.tool_name) head.appendChild(el('span', 'badge tool', p.tool_name));
+    head.appendChild(el('span', 'badge ' + p.role, p.role));
+    if (p.agent) head.appendChild(el('span', 'badge', p.agent));
+    head.appendChild(el('span', 'm', ts(p.time_created_ms)));
+    head.appendChild(el('span', '', p.part_id));
+    box.appendChild(head);
+    const det = el('details');
+    det.appendChild(el('summary', '', 'expand'));
+    det.appendChild(el('pre', 'raw', p.text));
+    box.appendChild(det);
+    $('#sessions').appendChild(box);
+  });
+  if (!d.parts.length) $('#sessions').appendChild(el('div', 'empty', 'session not found'));
+}
+
+$('#filters').onsubmit = e => { e.preventDefault(); page = 0; doSearch(0); };
+$('#tab-search').onclick = () => {
+  $('#search-view').hidden = false; $('#sessions-view').hidden = true;
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.id === 'tab-search'));
+};
+$('#tab-sessions').onclick = () => {
+  $('#search-view').hidden = true; $('#sessions-view').hidden = false;
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.id === 'tab-sessions'));
+  listSessions().catch(e => $('#sessions').appendChild(el('div', 'empty', 'failed: ' + e.message)));
+};
+$('#sess-back').onclick = () => { $('#tab-search').click(); };
+$('#sync-btn').onclick = async () => { await fetch('/api/sync', { method: 'POST' }); refreshStatus(); };
+
+refreshStatus().catch(() => {});
+doSearch(0).catch(e => $('#results').appendChild(el('div', 'empty', 'failed: ' + e.message)));
+</script>
+</body>
+</html>

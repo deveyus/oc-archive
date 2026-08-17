@@ -1,0 +1,20 @@
+[package]
+name = "oc-archive"
+version = "0.1.0"
+edition = "2021"
+description = "Tantivy BM25 archive and browse interface over past opencode conversation transcripts"
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+rmcp = { version = "3", features = ["server", "transport-io", "macros"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tantivy = "0.26"
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+poem = { version = "3", features = ["anyhow"] }
+poem-openapi = { version = "5", features = ["swagger-ui"] }
