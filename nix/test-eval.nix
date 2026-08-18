@@ -77,7 +77,7 @@ let
   # the exact JSON the binary's FileConfig expects.
   optionsFile = import ./options.nix {
     inherit self;
-    optionPath = [ "services" "opencode-archive" ];
+    optionPath = [ "services" "oc-archive" ];
   };
   self = flake;
   withPkgs = f: f { pkgs = nixpkgs.legacyPackages.${system}; inherit lib; };
@@ -99,20 +99,20 @@ rec {
     module = nixosModule;
     framework = nixosFramework;
     opts = {
-      services.opencode-archive.enable = true;
-      services.opencode-archive.data_dir = "/data/opencode";
-      services.opencode-archive.pi_dir = "/pi/sessions";
-      services.opencode-archive.index_dir = "/idx";
-      services.opencode-archive.sync_interval = 60;
+      services.oc-archive.enable = true;
+      services.oc-archive.data_dir = "/data/opencode";
+      services.oc-archive.pi_dir = "/pi/sessions";
+      services.oc-archive.index_dir = "/idx";
+      services.oc-archive.sync_interval = 60;
     };
   }).config;
   homeFull = (mkEval {
     module = homeModule;
     framework = homeFramework;
     opts = {
-      programs.opencode-archive.enable = true;
-      programs.opencode-archive.data_dir = "/data/opencode";
-      programs.opencode-archive.sync_interval = 45;
+      programs.oc-archive.enable = true;
+      programs.oc-archive.data_dir = "/data/opencode";
+      programs.oc-archive.sync_interval = 45;
     };
   }).config;
 

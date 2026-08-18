@@ -23,18 +23,18 @@
         }
       );
 
-      # NixOS module: services.opencode-archive. Installs the binary and
+      # NixOS module: services.oc-archive. Installs the binary and
       # writes /etc/oc-archive/config.json from the configured keys.
       nixosModules = {
         default = import ./nix/module.nix self;
-        opencode-archive = import ./nix/module.nix self;
+        oc-archive = import ./nix/module.nix self;
       };
 
-      # home-manager modules: programs.opencode-archive. Installs the binary
+      # home-manager modules: programs.oc-archive. Installs the binary
       # and writes ~/.config/oc-archive/config.json per user.
       homeManagerModules = {
         default = import ./nix/home-module.nix self;
-        opencode-archive = import ./nix/home-module.nix self;
+        oc-archive = import ./nix/home-module.nix self;
       };
       homeModules = self.homeManagerModules;
 

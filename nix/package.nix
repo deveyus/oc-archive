@@ -17,7 +17,7 @@ rustPlatform.buildRustPackage {
 
   meta = with lib; {
     description = "Tantivy BM25 archive and browse interface over opencode and pi conversation transcripts";
-    homepage = "https://github.com/serafina/opencode-archive";
+    homepage = "https://github.com/deveyus/oc-archive";
     license = licenses.lgpl3Plus;
     platforms = platforms.linux;
     mainProgram = "oc-archive";

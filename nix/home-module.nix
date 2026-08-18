@@ -3,7 +3,7 @@ self:
 let
   cfgPath = [
     "programs"
-    "opencode-archive"
+    "oc-archive"
   ];
   opt = (import ./options.nix {
     inherit self;

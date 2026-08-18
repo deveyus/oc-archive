@@ -21,28 +21,24 @@ pi sessions  ──┘                                    └─▶ MCP stdio se
 {
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    oc-archive.url = "path:/path/to/opencode-archive";
+    oc-archive.url = "github:deveyus/oc-archive";
   };
 }
-```
-
-A `github:` input will work once the project has a remote; today use a
-path to your checkout.
 
 Enable it system-wide with the NixOS module:
 
 ```nix
 {
-  inputs.oc-archive.url = "path:/path/to/opencode-archive";
+  inputs.oc-archive.url = "github:deveyus/oc-archive";
 
   outputs = { nixpkgs, oc-archive, ... }: {
     nixosConfigurations.myhost = nixpkgs.lib.nixosSystem {
       modules = [
         oc-archive.nixosModules.default
         {
-          services.opencode-archive.enable = true;
-          services.opencode-archive.data_dir = "/var/lib/opencode";
-          services.opencode-archive.sync_interval = 300;
+          services.oc-archive.enable = true;
+          services.oc-archive.data_dir = "/var/lib/opencode";
+          services.oc-archive.sync_interval = 300;
         }
       ];
     };
@@ -54,9 +50,9 @@ Or per-user with the home-manager module:
 
 ```nix
 {
-  programs.opencode-archive.enable = true;
-  programs.opencode-archive.data_dir = "~/.local/share/opencode";
-  programs.opencode-archive.pi_dir = "~/.pi/agent/sessions";
+  programs.oc-archive.enable = true;
+  programs.oc-archive.data_dir = "~/.local/share/opencode";
+  programs.oc-archive.pi_dir = "~/.pi/agent/sessions";
 }
 ```
 
@@ -104,7 +100,7 @@ assume a normal desktop layout:
 
 - data dir: `~/.local/share/opencode`
 - pi dir: `~/.pi/agent/sessions`
-- index: `~/.local/share/opencode-archive/index`
+- index: `~/.local/share/oc-archive/index`
 - sync: every 300s
 
 If the transcripts live elsewhere (a shared server, a container), set
