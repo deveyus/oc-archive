@@ -1,17 +1,16 @@
 use std::collections::HashMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use rusqlite::Connection;
-use serde_json::Value as Json;
 use tantivy::directory::MmapDirectory;
 use tantivy::schema::{
     DateOptions, Field, IndexRecordOption, Schema, SchemaBuilder, TextFieldIndexing,
     TextOptions, STRING, STORED,
 };
 
-use crate::text::part_text;
+use crate::intake::{Intake, Outcome};
 
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -19,7 +18,6 @@ pub const SCHEMA_VERSION: u32 = 1;
 pub struct Config {
     pub data_dir: PathBuf,
     pub index_dir: PathBuf,
-    pub dbs: Vec<PathBuf>,
 }
 
 impl Config {
@@ -33,19 +31,9 @@ impl Config {
     }
 
     pub fn from_dirs(data_dir: PathBuf, index_dir: PathBuf) -> Config {
-        let mut dbs = Vec::new();
-        if let Ok(dir) = fs::read_dir(&data_dir) {
-            for entry in dir.flatten() {
-                let path = entry.path();
-                if path.extension().and_then(|e| e.to_str()) == Some("db") {
-                    dbs.push(path);
-                }
-            }
-        }
         Config {
             data_dir,
             index_dir,
-            dbs,
         }
     }
 }
@@ -112,10 +100,11 @@ pub struct Archive {
     pub fields: Fields,
     pub index: tantivy::Index,
     pub config: Config,
+    pub intakes: Vec<Arc<dyn Intake>>,
 }
 
 impl Archive {
-    pub fn open(config: Config) -> Result<Archive> {
+    pub fn open(config: Config, intakes: Vec<Arc<dyn Intake>>) -> Result<Archive> {
         let (fields, schema) = Fields::build();
         fs::create_dir_all(&config.index_dir).context("create index dir")?;
         let index = tantivy::Index::open_or_create(MmapDirectory::open(&config.index_dir)?, schema)
@@ -124,6 +113,7 @@ impl Archive {
             fields,
             index,
             config,
+            intakes,
         })
     }
 
@@ -141,115 +131,74 @@ impl Archive {
         Ok(self.index.writer_with_num_threads(2, 256 << 20)?)
     }
 
-    /// Full rebuild from every configured source DB. Explicit and rare:
-    /// wipes existing documents, indexes everything, then commits once so
-    /// readers atomically see the old index or the new one.
+    /// Full rebuild from every intake. Explicit and rare: wipes existing
+    /// documents, indexes everything, then commits once so readers atomically
+    /// see the old index or the new one.
     pub fn reindex(&self) -> Result<usize> {
         let mut writer = self.writer()?;
         writer.delete_all_documents()?;
-        let mut wm = self.read_watermark()?;
+        let mut cursors: HashMap<String, String> = HashMap::new();
         let mut n = 0usize;
-        for db in &self.config.dbs {
-            if !db.exists() {
-                continue;
-            }
-            let conn = open_db(db)?;
-            let mut rows = part_rows(&conn, &Wm::default())?;
-            let mut new = Wm::default();
-            for part in rows.drain(..) {
-                new.rowid = new.rowid.max(part.rowid);
-                new.time = new.time.max(part.time_updated);
-                if let Some(doc) = self.part_to_doc(&part) {
-                    writer.add_document(doc)?;
+        for intake in &self.intakes {
+            let scan = intake.full_scan()?;
+            for outcome in &scan {
+                if let Outcome::Index(record) = outcome {
+                    writer.add_document(doc_from_part(&self.fields, record))?;
                     n += 1;
                 }
             }
-            wm.insert(db_path_key(db), new);
+            cursors.insert(intake.name().to_string(), intake.end_cursor()?);
         }
         writer.commit()?;
-        self.write_watermark(&wm)?;
+        self.write_watermark(&cursors)?;
         Ok(n)
     }
 
-    fn part_to_doc(&self, part: &RawPart) -> Option<tantivy::TantivyDocument> {
-        let (content, tool_name) = part_text(&part.data)?;
-        if part.part_type == "step-start" || part.part_type == "step-finish" {
-            return None;
-        }
-        let created = tantivy::DateTime::from_timestamp_micros(part.time_created * 1000);
-        let mut doc = tantivy::TantivyDocument::default();
-        doc.add_text(self.fields.part_id, &part.part_id);
-        doc.add_text(self.fields.text, &content);
-        doc.add_text(self.fields.session_title, &part.title);
-        doc.add_text(self.fields.session_id, &part.session_id);
-        doc.add_text(self.fields.directory, &part.directory);
-        doc.add_text(self.fields.project, &part.project);
-        doc.add_text(self.fields.part_type, &part.part_type);
-        doc.add_text(self.fields.tool_name, &tool_name);
-        doc.add_text(self.fields.role, &part.role);
-        doc.add_text(self.fields.agent, &part.agent);
-        doc.add_text(self.fields.model, &part.model);
-        doc.add_date(self.fields.time_created, created);
-        Some(doc)
-    }
-
-    /// One incremental pass: index parts beyond each DB's watermark, then
-    /// advance the watermark. Watermark advance comes only from rows this
-    /// pass actually indexed, so it can never exceed coverage.
+    /// One incremental pass across all intakes: index parts beyond each
+    /// intake's watermark, then advance it. A cursor advance comes only from
+    /// rows this pass actually read, so it can never exceed coverage.
     pub fn sync(&self) -> Result<SyncReport> {
         let mut writer = self.writer()?;
         let mut report = SyncReport::default();
-        let mut wm = self.read_watermark()?;
-        for db in &self.config.dbs {
-            if !db.exists() {
-                continue;
-            }
-            let since = wm.get(&db_path_key(db)).cloned().unwrap_or_default();
-            let conn = open_db(db)?;
-            let mut rows = part_rows(&conn, &since)?;
-            let mut new = since;
-            for part in rows.drain(..) {
-                new.rowid = new.rowid.max(part.rowid);
-                new.time = new.time.max(part.time_updated);
-                match self.part_to_doc(&part) {
-                    Some(doc) => {
+        let wm = self.read_watermark()?;
+        for intake in &self.intakes {
+            let cursor = wm.get(intake.name()).cloned();
+            let (outcomes, next) = intake.rows_since(cursor.as_deref())?;
+            for outcome in &outcomes {
+                match outcome {
+                    Outcome::Index(record) => {
                         // Rewrites of a part re-add a fresh doc under the same id.
                         writer.delete_term(tantivy::Term::from_field_text(
                             self.fields.part_id,
-                            &part.part_id,
+                            &record.part_id,
                         ));
-                        writer.add_document(doc)?;
+                        writer.add_document(doc_from_part(&self.fields, record))?;
                         report.added += 1;
                     }
-                    None => report.skipped += 1,
+                    Outcome::Skip => report.skipped += 1,
                 }
             }
-            report.new_watermark.insert(db_path_key(db), new);
-            wm.insert(db_path_key(db), new);
+            report.new_cursors.insert(intake.name().to_string(), next);
         }
         writer.commit()?;
-        self.write_watermark(&wm)?;
+        let mut next_wm = self.read_watermark()?;
+        for (name, cursor) in &report.new_cursors {
+            next_wm.insert(name.clone(), cursor.clone());
+        }
+        self.write_watermark(&next_wm)?;
         report.committed = true;
         Ok(report)
     }
 
-    /// Rows still beyond the committed watermarks. O(drift), used by the
-    /// background loop as the tripwire for persistent catch-up failure.
+    /// Rows still beyond the committed cursors across all intakes. O(drift),
+    /// used by the background loop as the tripwire for persistent catch-up
+    /// failure.
     pub fn remaining(&self) -> Result<i64> {
         let wm = self.read_watermark()?;
         let mut total = 0i64;
-        for db in &self.config.dbs {
-            if !db.exists() {
-                continue;
-            }
-            let since = wm.get(&db_path_key(db)).cloned().unwrap_or_default();
-            let conn = open_db(db)?;
-            let n: i64 = conn.query_row(
-                "SELECT count(*) FROM part WHERE rowid > ?1 OR time_updated > ?2",
-                rusqlite::params![since.rowid, since.time],
-                |r| r.get(0),
-            )?;
-            total += n;
+        for intake in &self.intakes {
+            let cursor = wm.get(intake.name()).cloned();
+            total += intake.remaining(cursor.as_deref())?;
         }
         Ok(total)
     }
@@ -258,31 +207,52 @@ impl Archive {
         self.config.index_dir.join("watermark.json")
     }
 
-    pub fn read_watermark(&self) -> Result<HashMap<String, Wm>> {
+    /// Per-intake opaque cursors. Day-1 dev: there is no legacy format and
+    /// upgrades rebuild the corpus; a cursor missing from the file simply
+    /// means the source re-scans once.
+    pub fn read_watermark(&self) -> Result<HashMap<String, String>> {
         let path = self.watermark_path();
         if !path.exists() {
             return Ok(HashMap::new());
         }
         let raw = fs::read_to_string(&path)?;
-        Ok(serde_json::from_str(&raw)?)
+        let value: serde_json::Value = serde_json::from_str(&raw)?;
+        let mut cursors = HashMap::new();
+        if let Some(object) = value.as_object() {
+            for (name, cursor) in object {
+                if let serde_json::Value::String(s) = cursor {
+                    cursors.insert(name.clone(), s.clone());
+                }
+            }
+        }
+        Ok(cursors)
     }
 
-    fn write_watermark(&self, wm: &HashMap<String, Wm>) -> Result<()> {
+    fn write_watermark(&self, cursors: &HashMap<String, String>) -> Result<()> {
         let tmp = self.watermark_path().with_extension("json.tmp");
-        let raw = serde_json::to_string_pretty(wm)?;
+        let raw = serde_json::to_string_pretty(cursors)?;
         fs::write(&tmp, raw)?;
         fs::rename(&tmp, self.watermark_path())?;
         Ok(())
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
-pub struct Wm {
-    /// New parts are tracked by insertion rowid: a strict sequence immune to
-    /// clock skew, same-millisecond stamps, and out-of-order commits.
-    pub rowid: i64,
-    /// Modified parts are tracked by update stamp; rewrites re-stamp to now.
-    pub time: i64,
+fn doc_from_part(fields: &Fields, part: &crate::intake::PartRecord) -> tantivy::TantivyDocument {
+    let created = tantivy::DateTime::from_timestamp_micros(part.time_created_ms.saturating_mul(1000));
+    let mut doc = tantivy::TantivyDocument::default();
+    doc.add_text(fields.part_id, &part.part_id);
+    doc.add_text(fields.text, &part.text);
+    doc.add_text(fields.session_title, &part.title);
+    doc.add_text(fields.session_id, &part.session_id);
+    doc.add_text(fields.directory, &part.directory);
+    doc.add_text(fields.project, &part.project);
+    doc.add_text(fields.part_type, &part.part_type);
+    doc.add_text(fields.tool_name, &part.tool_name);
+    doc.add_text(fields.role, &part.role);
+    doc.add_text(fields.agent, &part.agent);
+    doc.add_text(fields.model, &part.model);
+    doc.add_date(fields.time_created, created);
+    doc
 }
 
 #[derive(Debug, Default, serde::Serialize)]
@@ -290,101 +260,5 @@ pub struct SyncReport {
     pub added: usize,
     pub skipped: usize,
     pub committed: bool,
-    pub new_watermark: HashMap<String, Wm>,
-}
-
-pub struct RawPart {
-    pub rowid: i64,
-    pub part_id: String,
-    pub session_id: String,
-    pub time_created: i64,
-    pub time_updated: i64,
-    pub part_type: String,
-    pub data: Json,
-    pub title: String,
-    pub directory: String,
-    pub project: String,
-    pub role: String,
-    pub agent: String,
-    pub model: String,
-}
-
-fn open_db(path: &Path) -> Result<Connection> {
-    let conn = Connection::open_with_flags(
-        path,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
-    conn.busy_timeout(std::time::Duration::from_secs(5))?;
-    Ok(conn)
-}
-
-fn db_path_key(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
-}
-
-const PART_SQL: &str = "
-SELECT p.rowid, p.id, p.session_id, p.time_created, p.time_updated, p.data,
-       COALESCE(s.title, ''),
-       COALESCE(s.directory, ''),
-       COALESCE(s.project_id, ''),
-       COALESCE(m.data, '{}')
-FROM part p
-LEFT JOIN message m ON m.id = p.message_id
-LEFT JOIN session s ON s.id = p.session_id
-WHERE p.rowid > ?1 OR p.time_updated > ?2
-ORDER BY p.rowid
-";
-
-/// Read parts beyond the watermark, joined with message/session context.
-/// New parts surface through `rowid`, rewritten parts through `time_updated`.
-/// Overlap between the two cursors is harmless: upserts are idempotent by id.
-fn part_rows(conn: &Connection, since: &Wm) -> Result<Vec<RawPart>> {
-    let mut stmt = conn.prepare(PART_SQL)?;
-    let rows = stmt.query_map(rusqlite::params![since.rowid, since.time], |row| {
-        let msg: String = row.get(9)?;
-        let msg = serde_json::from_str::<Json>(&msg).unwrap_or(Json::Null);
-        let role = msg
-            .get("role")
-            .and_then(Json::as_str)
-            .unwrap_or("assistant")
-            .to_string();
-        let agent = msg
-            .get("agent")
-            .and_then(Json::as_str)
-            .unwrap_or("")
-            .to_string();
-        let model = msg
-            .get("model")
-            .and_then(|m| m.get("modelID"))
-            .and_then(Json::as_str)
-            .unwrap_or_else(|| msg.get("modelID").and_then(Json::as_str).unwrap_or(""))
-            .to_string();
-        let data_raw: String = row.get(5)?;
-        let data = serde_json::from_str::<Json>(&data_raw).unwrap_or(Json::Null);
-        let part_type = data
-            .get("type")
-            .and_then(Json::as_str)
-            .unwrap_or("unknown")
-            .to_string();
-        Ok(RawPart {
-            rowid: row.get(0)?,
-            part_id: row.get(1)?,
-            session_id: row.get(2)?,
-            time_created: row.get(3)?,
-            time_updated: row.get(4)?,
-            data,
-            part_type,
-            title: row.get(6)?,
-            directory: row.get(7)?,
-            project: row.get(8)?,
-            role,
-            agent,
-            model,
-        })
-    })?;
-    let mut out = Vec::new();
-    for r in rows {
-        out.push(r?);
-    }
-    Ok(out)
+    pub new_cursors: HashMap<String, String>,
 }

@@ -1,8 +1,8 @@
 pub mod api;
 pub mod engine;
+pub mod intake;
 pub mod mcp;
 pub mod search;
-pub mod text;
 pub mod web;
 
 use std::sync::Arc;

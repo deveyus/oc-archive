@@ -1,9 +1,12 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
+
+use oc_archive::intake::opencode::OpencodeIntake;
+use oc_archive::intake::Intake;
 
 #[derive(Parser)]
 #[command(name = "oc-archive", about = "Tantivy BM25 archive over opencode conversations")]
@@ -65,7 +68,9 @@ async fn main() -> Result<()> {
             }
         }
     };
-    let archive = Arc::new(oc_archive::engine::Archive::open(config)?);
+    let intakes: Vec<Arc<dyn Intake>> =
+        vec![Arc::new(OpencodeIntake::new(&config.data_dir).context("discover opencode databases")?)];
+    let archive = Arc::new(oc_archive::engine::Archive::open(config, intakes)?);
     let reader = Arc::new(archive.reader()?);
 
     match cli.cmd {

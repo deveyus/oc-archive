@@ -290,20 +290,11 @@ pub fn status(archive: &Archive, reader: &IndexReader) -> Result<crate::api::Sta
         }
     }
     let wm = archive.read_watermark()?;
-    let sources = archive
-        .config
-        .dbs
-        .iter()
-        .map(|db| {
-            let key = db.to_string_lossy().into_owned();
-            let w = wm.get(&key).cloned().unwrap_or_default();
-            crate::api::SourceStatus {
-                db: key,
-                watermark_ms: w.time,
-                watermark_rowid: w.rowid,
-            }
-        })
-        .collect();
+    let mut sources = Vec::new();
+    for intake in &archive.intakes {
+        let cursor = wm.get(intake.name()).map(|c| c.as_str());
+        sources.extend(intake.describe_cursor(cursor)?);
+    }
     Ok(crate::api::Status {
         docs: searcher.num_docs() as usize,
         index_bytes,
