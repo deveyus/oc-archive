@@ -5,6 +5,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
 
+use oc_archive::config;
 use oc_archive::intake::opencode::OpencodeIntake;
 use oc_archive::intake::pi::PiIntake;
 use oc_archive::intake::Intake;
@@ -18,10 +19,9 @@ struct Cli {
     /// Override the data directory containing the source *.db files.
     #[arg(long)]
     data_dir: Option<PathBuf>,
-    /// Override the pi session journal directory. Defaults to ~/.pi/agent/sessions.
+    /// Override the pi session journal directory.
     #[arg(long)]
     pi_dir: Option<PathBuf>,
-
     /// Override where the tantivy index lives. Defaults to data_dir/index.
     #[arg(long)]
     index_dir: Option<PathBuf>,
@@ -35,27 +35,23 @@ enum Cmd {
     Index,
     /// One incremental sync pass.
     Sync,
+    /// Validate the effective config (file + defaults) and exit.
+    CheckConfig,
     /// Serve the web UI + OpenAPI on a loopback address.
     ServeWeb {
         #[arg(long, default_value = "127.0.0.1")]
         host: String,
         #[arg(long, default_value_t = 8620)]
         port: u16,
-        #[arg(
-            long,
-            default_value_t = 300,
-            help = "seconds between internal sync passes"
-        )]
-        sync_interval: u64,
+        /// Seconds between internal sync passes. Overrides the config file.
+        #[arg(long)]
+        sync_interval: Option<u64>,
     },
     /// Serve the MCP stdio server (spawned by an MCP client).
     ServeMcp {
-        #[arg(
-            long,
-            default_value_t = 300,
-            help = "seconds between internal sync passes"
-        )]
-        sync_interval: u64,
+        /// Seconds between internal sync passes. Overrides the config file.
+        #[arg(long)]
+        sync_interval: Option<u64>,
     },
 }
 
@@ -67,36 +63,32 @@ async fn main() -> Result<()> {
         .init();
 
     let cli = Cli::parse();
-    let config = match cli.data_dir {
-        Some(data_dir) => {
-            let index_dir = cli
-                .index_dir
-                .clone()
-                .unwrap_or_else(|| data_dir.join("index"));
-            oc_archive::engine::Config::from_dirs(data_dir, index_dir)
-        }
-        None => {
-            if let Some(index_dir) = cli.index_dir {
-                let mut c = oc_archive::engine::Config::default_paths();
-                c.index_dir = index_dir;
-                c
-            } else {
-                oc_archive::engine::Config::default_paths()
-            }
-        }
+    let sync_override = match &cli.cmd {
+        Cmd::ServeWeb { sync_interval, .. } | Cmd::ServeMcp { sync_interval } => *sync_interval,
+        _ => None,
     };
-    let pi_dir = match cli.pi_dir {
-        Some(dir) => dir,
-        None => std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("/home/serafina"))
-            .join(".pi/agent/sessions"),
-    };
+    let resolved = config::resolve(
+        cli.data_dir.clone(),
+        cli.index_dir.clone(),
+        cli.pi_dir.clone(),
+        sync_override,
+    )?;
+
+    if let Cmd::CheckConfig = &cli.cmd {
+        println!("data_dir    = {}", resolved.engine().data_dir.display());
+        println!("index_dir   = {}", resolved.engine().index_dir.display());
+        println!("pi_dir      = {}", resolved.pi_dir.display());
+        println!("sync_interval = {}s", resolved.sync_interval);
+        return Ok(());
+    }
+    let engine_config = resolved.engine();
     let intakes: Vec<Arc<dyn Intake>> = vec![
-        Arc::new(OpencodeIntake::new(&config.data_dir).context("discover opencode databases")?),
-        Arc::new(PiIntake::new(&pi_dir).context("discover pi journals")?),
+        Arc::new(
+            OpencodeIntake::new(&engine_config.data_dir).context("discover opencode databases")?,
+        ),
+        Arc::new(PiIntake::new(&resolved.pi_dir).context("discover pi journals")?),
     ];
-    let archive = Arc::new(oc_archive::engine::Archive::open(config, intakes)?);
+    let archive = Arc::new(oc_archive::engine::Archive::open(engine_config, intakes)?);
     let reader = Arc::new(archive.reader()?);
 
     match cli.cmd {
@@ -110,20 +102,17 @@ async fn main() -> Result<()> {
             let _ = reader.reload();
             println!("added {} skipped {}", report.added, report.skipped);
         }
-        Cmd::ServeWeb {
-            host,
-            port,
-            sync_interval,
-        } => {
-            oc_archive::spawn_sync(archive.clone(), reader.clone(), sync_interval);
+        Cmd::ServeWeb { host, port, .. } => {
+            oc_archive::spawn_sync(archive.clone(), reader.clone(), resolved.sync_interval);
             let state = oc_archive::web::WebState { archive, reader };
             oc_archive::web::run(state, &host, port).await?;
         }
-        Cmd::ServeMcp { sync_interval } => {
-            oc_archive::spawn_sync(archive.clone(), reader.clone(), sync_interval);
+        Cmd::ServeMcp { .. } => {
+            oc_archive::spawn_sync(archive.clone(), reader.clone(), resolved.sync_interval);
             let service = oc_archive::mcp::ArchiveMcp::new(archive, reader);
             service.run().await?;
         }
+        Cmd::CheckConfig => unreachable!("handled before archive construction"),
     }
     Ok(())
 }
