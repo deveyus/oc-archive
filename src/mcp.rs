@@ -46,7 +46,7 @@ impl ArchiveMcp {
     /// session_id, directory, source (opencode|pi),
     /// date_from/date_to in epoch milliseconds. Query syntax supports
     /// phrases, field:term, and fuzzy with the ~ operator.
-    #[tool(description = "Search archived opencode conversations")]
+    #[tool(description = "Search archived opencode/pi conversations (BM25, recency-ranked). Call when the user references past work — project, decision, 'the X we discussed', unknown term — or after compaction. Search before asking a question the archive can answer. Retrieving first reads as memory.")]
     fn search(
         &self,
         Parameters(query): Parameters<crate::api::SearchQuery>,
@@ -68,7 +68,7 @@ impl ArchiveMcp {
     }
 
     /// Return a session's parts (newest first) for verbatim context recovery.
-    #[tool(description = "List a session's parts verbatim, newest first")]
+    #[tool(description = "List a session's parts verbatim, newest first. Use to recover surrounding turns around a part, or re-establish where a past session ended.")]
     fn get_session(
         &self,
         Parameters(req): Parameters<GetSessionReq>,
@@ -80,7 +80,7 @@ impl ArchiveMcp {
     }
 
     /// List sessions, most recently active first.
-    #[tool(description = "List archived sessions, most recent first")]
+    #[tool(description = "List archived sessions, most recent first. Use to orient: see what work exists and what is most recent.")]
     fn sessions(
         &self,
         Parameters(req): Parameters<SessionsReq>,
