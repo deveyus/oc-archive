@@ -3,7 +3,7 @@ name = "oc-archive"
 version = "0.1.0"
 edition = "2021"
 description = "Tantivy BM25 archive and browse interface over past opencode conversation transcripts"
-license = "MIT"
+license = "LGPL-3.0-or-later"
 
 [dependencies]
 anyhow = "1"
