@@ -39,7 +39,8 @@ fn err(e: anyhow::Error) -> ErrorData {
 #[tool_router(server_handler)]
 impl ArchiveMcp {
     /// Full-text search over archived opencode conversation parts.
-    /// Filters: part_type (text|reasoning|tool|patch|compaction|agent),
+    /// Filters: recency (required bool, blends BM25 with 90-day half-life
+    /// decay), part_type (text|reasoning|tool|patch|compaction|agent),
     /// role (user|assistant), agent, tool_name, session_id, directory,
     /// date_from/date_to in epoch milliseconds. Query syntax supports
     /// phrases, field:term, and fuzzy with the ~ operator.

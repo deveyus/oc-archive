@@ -94,6 +94,7 @@
       <input id="tool_name" placeholder="tool (bash, websearch…)">
       <input id="directory" placeholder="directory">
       <input id="session_id" placeholder="session id">
+      <label title="blend BM25 with recency"><input type="checkbox" id="recency" checked> recency</label>
       <input id="date_from" type="date" title="from date">
       <input id="date_to" type="date" title="to date">
       <select id="limit"><option>20</option><option>50</option><option>100</option></select>
@@ -167,6 +168,7 @@ async function doSearch(offset) {
   const params = new URLSearchParams();
   const q = $('#q').value.trim();
   if (q) params.set('q', q);
+  params.set('recency', $('#recency').checked);
   for (const [k, f] of [['part_type','#part_type'],['role','#role'],['tool_name','#tool_name'],
                         ['directory','#directory'],['session_id','#session_id']]) {
     const v = $(f).value.trim(); if (v) params.set(k, v);

@@ -13,6 +13,33 @@ use crate::engine::Archive;
 
 const MAX_SNIPPET_CHARS: usize = 240;
 
+/// Recency decay, mirroring the Qdrant fork's exp_decay boost.
+/// decay(dt) = exp(-dt / lambda); lambda chosen for a 90-day half-life.
+const RECENCY_HALF_LIFE_MS: f64 = 90.0 * 86_400_000.0 / std::f64::consts::LN_2;
+/// Scales how much recency can lift a score: fresh docs reach (1 + WEIGHT).
+const RECENCY_WEIGHT: f64 = 1.0;
+
+/// Recency factor in [0, 1]. Missing timestamps get 0 (no boost); future
+/// timestamps saturate to 1.
+fn recency_factor(time_created_ms: Option<i64>) -> f64 {
+    let Some(created) = time_created_ms else {
+        return 0.0;
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    if now <= created {
+        return 1.0;
+    }
+    (-((now - created) as f64) / RECENCY_HALF_LIFE_MS).exp()
+}
+
+/// Final score when recency blending is on: bm25 * (1 + weight * decay).
+fn blend_score(bm25: f32, time_created_ms: Option<i64>) -> f32 {
+    bm25 * (1.0 + RECENCY_WEIGHT * recency_factor(time_created_ms)) as f32
+}
+
 fn add_term_filter(clauses: &mut Vec<(Occur, Box<dyn Query>)>, field: Field, value: &Option<String>) {
     if let Some(v) = value.as_ref().filter(|v| !v.is_empty()) {
         let term = Term::from_field_text(field, v);
@@ -118,8 +145,13 @@ pub fn search(archive: &Archive, reader: &IndexReader, q: &SearchQuery) -> Resul
     let mut hits = Vec::with_capacity(top_docs.len());
     for (score, addr) in top_docs {
         let doc = searcher.doc::<TantivyDocument>(addr)?;
-        hits.push(doc_to_hit(archive, &doc, score, Some(&snippet_gen)));
+        let mut hit = doc_to_hit(archive, &doc, score, Some(&snippet_gen));
+        if q.recency {
+            hit.score = blend_score(hit.score, hit.time_created_ms);
+        }
+        hits.push(hit);
     }
+    hits.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
     Ok(SearchResult {
         query: q.q.clone(),
         total,

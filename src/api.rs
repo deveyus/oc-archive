@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Object, schemars::JsonSchema)]
 pub struct SearchQuery {
     pub q: String,
+    /// Required. When true, blend BM25 with recency decay (90-day half-life).
+    pub recency: bool,
     pub part_type: Option<String>,
     pub role: Option<String>,
     pub agent: Option<String>,
