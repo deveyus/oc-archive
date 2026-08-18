@@ -6,7 +6,7 @@ use rmcp::schemars;
 use rmcp::{tool, tool_router, ErrorData};
 use serde::Deserialize;
 
-use crate::api::{PartHit, SearchResult, SessionDetail, SessionList, SyncReportView, Status};
+use crate::api::{PartHit, SearchResult, SessionDetail, SessionList, Status, SyncReportView};
 use crate::engine::Archive;
 
 #[derive(Clone)]
@@ -41,11 +41,15 @@ impl ArchiveMcp {
     /// Full-text search over archived opencode conversation parts.
     /// Filters: recency (required bool, blends BM25 with 90-day half-life
     /// decay), part_type (text|reasoning|tool|patch|compaction|agent),
-    /// role (user|assistant), agent, tool_name, session_id, directory,
+    /// role (user|assistant|toolResult|bashExecution), agent, tool_name,
+    /// session_id, directory, source (opencode|pi),
     /// date_from/date_to in epoch milliseconds. Query syntax supports
     /// phrases, field:term, and fuzzy with the ~ operator.
     #[tool(description = "Search archived opencode conversations")]
-    fn search(&self, Parameters(query): Parameters<crate::api::SearchQuery>) -> Result<Json<SearchResult>, ErrorData> {
+    fn search(
+        &self,
+        Parameters(query): Parameters<crate::api::SearchQuery>,
+    ) -> Result<Json<SearchResult>, ErrorData> {
         crate::search::search(&self.archive, &self.reader, &query)
             .map(Json)
             .map_err(err)
@@ -53,7 +57,10 @@ impl ArchiveMcp {
 
     /// Return one part verbatim by its part_id.
     #[tool(description = "Fetch a single archived part verbatim by part_id")]
-    fn get_part(&self, Parameters(req): Parameters<GetPartReq>) -> Result<Json<Option<PartHit>>, ErrorData> {
+    fn get_part(
+        &self,
+        Parameters(req): Parameters<GetPartReq>,
+    ) -> Result<Json<Option<PartHit>>, ErrorData> {
         crate::search::get_part(&self.archive, &self.reader, &req.part_id)
             .map(Json)
             .map_err(err)
@@ -61,7 +68,10 @@ impl ArchiveMcp {
 
     /// Return a session's parts (newest first) for verbatim context recovery.
     #[tool(description = "List a session's parts verbatim, newest first")]
-    fn get_session(&self, Parameters(req): Parameters<GetSessionReq>) -> Result<Json<Option<SessionDetail>>, ErrorData> {
+    fn get_session(
+        &self,
+        Parameters(req): Parameters<GetSessionReq>,
+    ) -> Result<Json<Option<SessionDetail>>, ErrorData> {
         let limit = req.limit.unwrap_or(2000).min(100_000);
         crate::search::session_detail(&self.archive, &self.reader, &req.session_id, limit)
             .map(Json)
@@ -70,7 +80,10 @@ impl ArchiveMcp {
 
     /// List sessions, most recently active first.
     #[tool(description = "List archived sessions, most recent first")]
-    fn sessions(&self, Parameters(req): Parameters<SessionsReq>) -> Result<Json<SessionList>, ErrorData> {
+    fn sessions(
+        &self,
+        Parameters(req): Parameters<SessionsReq>,
+    ) -> Result<Json<SessionList>, ErrorData> {
         let limit = req.limit.unwrap_or(50).min(1000);
         let offset = req.offset.unwrap_or(0);
         crate::search::list_sessions(&self.archive, &self.reader, limit, offset)

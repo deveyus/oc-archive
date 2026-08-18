@@ -84,6 +84,7 @@ impl OpencodeIntake {
             role: row.role.clone(),
             agent: row.agent.clone(),
             model: row.model.clone(),
+            source: "opencode".to_string(),
         })
     }
 }
@@ -291,7 +292,11 @@ fn part_text(data: &Json) -> Option<(String, String)> {
             Some((s, String::new()))
         }
         "tool" => {
-            let tool = data.get("tool").and_then(Json::as_str).unwrap_or("").to_string();
+            let tool = data
+                .get("tool")
+                .and_then(Json::as_str)
+                .unwrap_or("")
+                .to_string();
             let mut content = String::new();
             if let Some(input) = data.pointer("/state/input") {
                 match input {
@@ -323,7 +328,12 @@ fn part_text(data: &Json) -> Option<(String, String)> {
             let files = data
                 .get("files")
                 .and_then(Json::as_array)
-                .map(|a| a.iter().filter_map(Json::as_str).collect::<Vec<_>>().join("\n"))
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Json::as_str)
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
                 .unwrap_or_default();
             let content = if files.is_empty() {
                 serde_json::to_string(data).unwrap_or_default()

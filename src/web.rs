@@ -2,17 +2,12 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use poem::{
-    get,
-    handler,
+    get, handler,
     listener::TcpListener,
     web::{Html, Query},
     EndpointExt, Route, Server,
 };
-use poem_openapi::{
-    param::Path,
-    payload::Json,
-    Object, OpenApi, OpenApiService, Tags,
-};
+use poem_openapi::{param::Path, payload::Json, Object, OpenApi, OpenApiService, Tags};
 
 use crate::api::{
     PartHit, SearchQuery, SearchResult, SessionDetail, SessionList, Status, SyncReportView,
@@ -71,7 +66,10 @@ impl WebState {
 
     /// List sessions, most recently active first.
     #[oai(path = "/sessions", method = "get", tag = "ApiTags::Sessions")]
-    async fn sessions(&self, Query(params): Query<SessionsParams>) -> poem::Result<Json<SessionList>> {
+    async fn sessions(
+        &self,
+        Query(params): Query<SessionsParams>,
+    ) -> poem::Result<Json<SessionList>> {
         let limit = params.limit.unwrap_or(50).min(1000);
         let offset = params.offset.unwrap_or(0);
         let sessions = crate::search::list_sessions(&self.archive, &self.reader, limit, offset)?;
@@ -102,17 +100,10 @@ fn index() -> Html<String> {
     Html(include_str!("../web/index.html").to_string())
 }
 
-pub async fn run(
-    state: WebState,
-    host: &str,
-    port: u16,
-) -> Result<()> {
-    let api_service = OpenApiService::new(
-        state.clone(),
-        "opencode-archive",
-        env!("CARGO_PKG_VERSION"),
-    )
-    .server(format!("http://{}:{}/", host, port));
+pub async fn run(state: WebState, host: &str, port: u16) -> Result<()> {
+    let api_service =
+        OpenApiService::new(state.clone(), "opencode-archive", env!("CARGO_PKG_VERSION"))
+            .server(format!("http://{}:{}/", host, port));
     let ui = api_service.swagger_ui();
     let spec = api_service.spec();
 

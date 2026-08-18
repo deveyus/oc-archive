@@ -40,7 +40,11 @@ fn blend_score(bm25: f32, time_created_ms: Option<i64>) -> f32 {
     bm25 * (1.0 + RECENCY_WEIGHT * recency_factor(time_created_ms)) as f32
 }
 
-fn add_term_filter(clauses: &mut Vec<(Occur, Box<dyn Query>)>, field: Field, value: &Option<String>) {
+fn add_term_filter(
+    clauses: &mut Vec<(Occur, Box<dyn Query>)>,
+    field: Field,
+    value: &Option<String>,
+) {
     if let Some(v) = value.as_ref().filter(|v| !v.is_empty()) {
         let term = Term::from_field_text(field, v);
         clauses.push((
@@ -72,6 +76,7 @@ fn build_query(archive: &Archive, q: &SearchQuery) -> Result<Box<dyn Query>> {
     add_term_filter(&mut clauses, archive.fields.tool_name, &q.tool_name);
     add_term_filter(&mut clauses, archive.fields.session_id, &q.session_id);
     add_term_filter(&mut clauses, archive.fields.directory, &q.directory);
+    add_term_filter(&mut clauses, archive.fields.source, &q.source);
 
     if q.date_from.is_some() || q.date_to.is_some() {
         let lower = match q.date_from {
@@ -123,6 +128,7 @@ fn doc_to_hit(
         tool_name: get(archive.fields.tool_name),
         role: get(archive.fields.role),
         agent: get(archive.fields.agent),
+        source: get(archive.fields.source),
         directory: get(archive.fields.directory),
         time_created_ms,
         snippet,
@@ -151,7 +157,11 @@ pub fn search(archive: &Archive, reader: &IndexReader, q: &SearchQuery) -> Resul
         }
         hits.push(hit);
     }
-    hits.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+    hits.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     Ok(SearchResult {
         query: q.q.clone(),
         total,
@@ -238,7 +248,8 @@ pub fn list_sessions(
     limit: usize,
     offset: usize,
 ) -> Result<SessionList> {
-    let mut by_session: std::collections::HashMap<String, SessionItem> = std::collections::HashMap::new();
+    let mut by_session: std::collections::HashMap<String, SessionItem> =
+        std::collections::HashMap::new();
     for (_, doc) in scan_all(reader)? {
         let get = |field: Field| -> String {
             doc.get_first(field)
@@ -259,6 +270,7 @@ pub fn list_sessions(
             title: get(archive.fields.session_title),
             directory: get(archive.fields.directory),
             project: get(archive.fields.project),
+            source: get(archive.fields.source),
             docs: 0,
             compactions: 0,
             first_ms: None,
@@ -277,7 +289,10 @@ pub fn list_sessions(
     sessions.sort_by_key(|b| std::cmp::Reverse(b.last_ms));
     let total = sessions.len();
     let page = sessions.into_iter().skip(offset).take(limit).collect();
-    Ok(SessionList { total, sessions: page })
+    Ok(SessionList {
+        total,
+        sessions: page,
+    })
 }
 
 pub fn status(archive: &Archive, reader: &IndexReader) -> Result<crate::api::Status> {

@@ -17,7 +17,11 @@ use std::time::Duration;
 /// only fires after enough consecutive passes that made no progress AND left
 /// rows behind. After a heal the loop re-audits and a further failure means
 /// something structural; it logs loudly and backs off instead of looping.
-pub fn spawn_sync(archive: Arc<engine::Archive>, reader: Arc<tantivy::IndexReader>, interval_secs: u64) {
+pub fn spawn_sync(
+    archive: Arc<engine::Archive>,
+    reader: Arc<tantivy::IndexReader>,
+    interval_secs: u64,
+) {
     let mut ticker = tokio::time::interval(Duration::from_secs(interval_secs.max(1)));
     let mut stuck_passes = 0u32;
     let mut healing = false;

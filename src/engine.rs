@@ -6,8 +6,8 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use tantivy::directory::MmapDirectory;
 use tantivy::schema::{
-    DateOptions, Field, IndexRecordOption, Schema, SchemaBuilder, TextFieldIndexing,
-    TextOptions, STRING, STORED,
+    DateOptions, Field, IndexRecordOption, Schema, SchemaBuilder, TextFieldIndexing, TextOptions,
+    STORED, STRING,
 };
 
 use crate::intake::{Intake, Outcome};
@@ -50,17 +50,16 @@ pub struct Fields {
     pub role: Field,
     pub agent: Field,
     pub model: Field,
+    pub source: Field,
     pub time_created: Field,
 }
 
 fn text_field(builder: &mut SchemaBuilder, name: &str) -> Field {
-    let opts = TextOptions::default()
-        .set_stored()
-        .set_indexing_options(
-            TextFieldIndexing::default()
-                .set_tokenizer("en_stem")
-                .set_index_option(IndexRecordOption::WithFreqsAndPositions),
-        );
+    let opts = TextOptions::default().set_stored().set_indexing_options(
+        TextFieldIndexing::default()
+            .set_tokenizer("en_stem")
+            .set_index_option(IndexRecordOption::WithFreqsAndPositions),
+    );
     builder.add_text_field(name, opts)
 }
 
@@ -83,6 +82,7 @@ impl Fields {
             role: tag_field(&mut builder, "role"),
             agent: tag_field(&mut builder, "agent"),
             model: tag_field(&mut builder, "model"),
+            source: tag_field(&mut builder, "source"),
             time_created: builder.add_date_field(
                 "time_created",
                 DateOptions::default()
@@ -238,7 +238,8 @@ impl Archive {
 }
 
 fn doc_from_part(fields: &Fields, part: &crate::intake::PartRecord) -> tantivy::TantivyDocument {
-    let created = tantivy::DateTime::from_timestamp_micros(part.time_created_ms.saturating_mul(1000));
+    let created =
+        tantivy::DateTime::from_timestamp_micros(part.time_created_ms.saturating_mul(1000));
     let mut doc = tantivy::TantivyDocument::default();
     doc.add_text(fields.part_id, &part.part_id);
     doc.add_text(fields.text, &part.text);
@@ -251,6 +252,7 @@ fn doc_from_part(fields: &Fields, part: &crate::intake::PartRecord) -> tantivy::
     doc.add_text(fields.role, &part.role);
     doc.add_text(fields.agent, &part.agent);
     doc.add_text(fields.model, &part.model);
+    doc.add_text(fields.source, &part.source);
     doc.add_date(fields.time_created, created);
     doc
 }

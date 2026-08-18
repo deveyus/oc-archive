@@ -13,6 +13,8 @@ pub struct SearchQuery {
     pub tool_name: Option<String>,
     pub session_id: Option<String>,
     pub directory: Option<String>,
+    /// Which source produced the part: opencode or pi.
+    pub source: Option<String>,
     /// Epoch milliseconds, inclusive.
     pub date_from: Option<i64>,
     /// Epoch milliseconds, inclusive.
@@ -31,6 +33,7 @@ pub struct PartHit {
     pub tool_name: String,
     pub role: String,
     pub agent: String,
+    pub source: String,
     pub directory: String,
     pub time_created_ms: Option<i64>,
     pub snippet: String,
@@ -51,6 +54,7 @@ pub struct SessionItem {
     pub title: String,
     pub directory: String,
     pub project: String,
+    pub source: String,
     pub docs: usize,
     pub compactions: usize,
     pub first_ms: Option<i64>,

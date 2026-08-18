@@ -6,14 +6,22 @@ use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
 
 use oc_archive::intake::opencode::OpencodeIntake;
+use oc_archive::intake::pi::PiIntake;
 use oc_archive::intake::Intake;
 
 #[derive(Parser)]
-#[command(name = "oc-archive", about = "Tantivy BM25 archive over opencode conversations")]
+#[command(
+    name = "oc-archive",
+    about = "Tantivy BM25 archive over opencode conversations"
+)]
 struct Cli {
     /// Override the data directory containing the source *.db files.
     #[arg(long)]
     data_dir: Option<PathBuf>,
+    /// Override the pi session journal directory. Defaults to ~/.pi/agent/sessions.
+    #[arg(long)]
+    pi_dir: Option<PathBuf>,
+
     /// Override where the tantivy index lives. Defaults to data_dir/index.
     #[arg(long)]
     index_dir: Option<PathBuf>,
@@ -33,12 +41,20 @@ enum Cmd {
         host: String,
         #[arg(long, default_value_t = 8620)]
         port: u16,
-        #[arg(long, default_value_t = 300, help = "seconds between internal sync passes")]
+        #[arg(
+            long,
+            default_value_t = 300,
+            help = "seconds between internal sync passes"
+        )]
         sync_interval: u64,
     },
     /// Serve the MCP stdio server (spawned by an MCP client).
     ServeMcp {
-        #[arg(long, default_value_t = 300, help = "seconds between internal sync passes")]
+        #[arg(
+            long,
+            default_value_t = 300,
+            help = "seconds between internal sync passes"
+        )]
         sync_interval: u64,
     },
 }
@@ -46,16 +62,17 @@ enum Cmd {
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::from_default_env().add_directive(tracing::Level::INFO.into()),
-        )
+        .with_env_filter(EnvFilter::from_default_env().add_directive(tracing::Level::INFO.into()))
         .with_writer(std::io::stderr)
         .init();
 
     let cli = Cli::parse();
     let config = match cli.data_dir {
         Some(data_dir) => {
-            let index_dir = cli.index_dir.clone().unwrap_or_else(|| data_dir.join("index"));
+            let index_dir = cli
+                .index_dir
+                .clone()
+                .unwrap_or_else(|| data_dir.join("index"));
             oc_archive::engine::Config::from_dirs(data_dir, index_dir)
         }
         None => {
@@ -68,8 +85,17 @@ async fn main() -> Result<()> {
             }
         }
     };
-    let intakes: Vec<Arc<dyn Intake>> =
-        vec![Arc::new(OpencodeIntake::new(&config.data_dir).context("discover opencode databases")?)];
+    let pi_dir = match cli.pi_dir {
+        Some(dir) => dir,
+        None => std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/home/serafina"))
+            .join(".pi/agent/sessions"),
+    };
+    let intakes: Vec<Arc<dyn Intake>> = vec![
+        Arc::new(OpencodeIntake::new(&config.data_dir).context("discover opencode databases")?),
+        Arc::new(PiIntake::new(&pi_dir).context("discover pi journals")?),
+    ];
     let archive = Arc::new(oc_archive::engine::Archive::open(config, intakes)?);
     let reader = Arc::new(archive.reader()?);
 

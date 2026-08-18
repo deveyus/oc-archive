@@ -89,11 +89,12 @@
       <input id="q" name="q" placeholder="BM25 query — try <code>vikunja token relationship:"…</code>">
       <select id="part_type"><option value="">any part</option>
         <option>text</option><option>reasoning</option><option>tool</option>
-        <option>patch</option><option>compaction</option></select>
+        <option>patch</option><option>compaction</option><option>event</option></select>
       <select id="role"><option value="">any role</option><option>user</option><option>assistant</option></select>
       <input id="tool_name" placeholder="tool (bash, websearch…)">
       <input id="directory" placeholder="directory">
       <input id="session_id" placeholder="session id">
+      <select id="source"><option value="">any source</option><option>opencode</option><option>pi</option></select>
       <label title="blend BM25 with recency"><input type="checkbox" id="recency" checked> recency</label>
       <input id="date_from" type="date" title="from date">
       <input id="date_to" type="date" title="to date">
@@ -145,6 +146,7 @@ function renderHit(h) {
   if (h.tool_name) head.appendChild(el('span', 'badge tool', h.tool_name));
   head.appendChild(el('span', 'badge ' + h.role, h.role));
   if (h.agent) head.appendChild(el('span', 'badge', h.agent));
+  if (h.source) head.appendChild(el('span', 'badge', h.source));
   box.appendChild(head);
   const sub = el('div', 'sub');
   sub.appendChild(el('span', '', ts(h.time_created_ms)));
@@ -170,7 +172,7 @@ async function doSearch(offset) {
   if (q) params.set('q', q);
   params.set('recency', $('#recency').checked);
   for (const [k, f] of [['part_type','#part_type'],['role','#role'],['tool_name','#tool_name'],
-                        ['directory','#directory'],['session_id','#session_id']]) {
+                        ['directory','#directory'],['session_id','#session_id'],['source','#source']]) {
     const v = $(f).value.trim(); if (v) params.set(k, v);
   }
   const from = dayMs($('#date_from').value), to = dayMs($('#date_to').value);
@@ -195,6 +197,7 @@ function renderSessionItem(s) {
   const box = el('div', 'session');
   box.appendChild(el('span', 't', s.title || s.session_id));
   box.appendChild(el('span', 'm', `${s.docs} parts${s.compactions ? ' · ♲' + s.compactions : ''}`));
+  box.appendChild(el('span', 'm', s.source));
   box.appendChild(el('span', 'm', ts(s.last_ms)));
   box.appendChild(el('span', 'm', s.directory));
   box.onclick = () => showSession(s.session_id);

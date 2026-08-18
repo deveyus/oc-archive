@@ -1,4 +1,5 @@
 pub mod opencode;
+pub mod pi;
 
 use anyhow::Result;
 
@@ -21,6 +22,7 @@ pub struct PartRecord {
     pub role: String,
     pub agent: String,
     pub model: String,
+    pub source: String,
 }
 
 /// One source row after conversion. Index carries a doc; Skip means the row
